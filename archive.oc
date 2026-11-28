@@ -65,6 +65,20 @@ func compilerInfo(output string, release Release) map[string]any {
     result := make(map[string]any); result["version"] = release.version; result["commit"] = release.commit;
     result["commit_date"] = date; result["build_date"] = built; return result;
 }
+func checkoutStdlib(repo string, commit string, source string, pathList string) {
+    mkdir(source);
+    paths := "";
+    for (_, entry := range split(commandOutput("git", "-C", repo, "ls-tree", "-r", "-z", "--full-tree", commit), "\0")) {
+        if (!starts(entry, "100644 ") && !starts(entry, "100755 ")) continue;
+        path := entry[index(entry, "\t")+1:];
+        if (ends(path, ".oc")) paths += path + "\0";
+    }
+    if (paths == "") return;
+    // NUL-delimited literal paths keep each file at its original relative path.
+    writeFile(pathList, paths);
+    command("git", "-C", repo, "--work-tree=" + source, "--literal-pathspecs", "checkout", commit,
+        "--pathspec-from-file=" + pathList, "--pathspec-file-nul");
+}
 func prepare(work string, release Release) string {
     archive := pathJoin(work, "compiler.tar");
     downloadFile(release.url, archive, 512 * 1024 * 1024, "Downloading compiler");
@@ -79,12 +93,11 @@ func prepare(work string, release Release) string {
     expectedDate := command("git", "-C", pathJoin(work, "compiler.git"), "show", "-s", "--format=%cs", release.commit);
     require(text(info["commit_date"]) == expectedDate, "compiler commit date does not match Git tag");
     io.Println("Fetching matching tagged standard library...");
-    source := pathJoin(payload, "src"); command("git", "init", source);
-    command("git", "-C", source, "fetch", "--depth=1", "--no-tags", "https://github.com/ocean-foundation/ocean-src.git", "refs/tags/" + release.version);
-    commit := command("git", "-C", source, "rev-parse", "FETCH_HEAD^{commit}"); require(commit == release.sourceCommit, "stdlib tag changed during installation");
-    command("git", "-C", source, "checkout", "--detach", commit);
-    info["stdlib_commit"] = commit; info["stdlib_commit_date"] = command("git", "-C", source, "show", "-s", "--format=%cI", commit);
-    removeTree(pathJoin(source, ".git"));
+    repo := pathJoin(work, "stdlib.git"); command("git", "init", "--bare", repo);
+    command("git", "-C", repo, "fetch", "--depth=1", "--no-tags", "https://github.com/ocean-foundation/ocean-src.git", "refs/tags/" + release.version);
+    commit := command("git", "-C", repo, "rev-parse", "FETCH_HEAD^{commit}"); require(commit == release.sourceCommit, "stdlib tag changed during installation");
+    checkoutStdlib(repo, commit, pathJoin(payload, "src"), pathJoin(work, "stdlib-paths"));
+    info["stdlib_commit"] = commit; info["stdlib_commit_date"] = command("git", "-C", repo, "show", "-s", "--format=%cI", commit);
     info["install_date"] = now(); info["os"] = platform; info["arch"] = architecture;
     writeFile(pathJoin(payload, "installation.json"), encode(info) + "\n");
     return payload;

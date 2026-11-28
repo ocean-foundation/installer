@@ -36,6 +36,16 @@ with tempfile.TemporaryDirectory(prefix='ocean-native-installer-test-') as direc
         run('git','-C',str(repo),'config','user.name','Installer Fixture')
         run('git','-C',str(repo),'config','user.email','fixture@example.invalid')
         (repo/'sample.oc').write_text('package sample;\n')
+        if name=='ocean-src':
+            nested=repo/'net'/'nested files'
+            nested.mkdir(parents=True)
+            (nested/'[sample].oc').write_text('package nested;\n')
+            (nested/'helper.py').write_text('# fixture\n')
+            (repo/'README.md').write_text('# Fixture\n')
+            (repo/'zz.oc ').write_text('Trailing space in the extension\n')
+            (repo/'notes.oc').mkdir()
+            (repo/'notes.oc'/'README').write_text('Fixture notes\n')
+            (repo/'link.oc').symlink_to('sample.oc')
         run('git','-C',str(repo),'add','.')
         run('git','-C',str(repo),'commit','-m','Fixture')
         for tag in ['0.5.0','1.0.0','nightly-2026.11.15']:
@@ -113,7 +123,12 @@ with tempfile.TemporaryDirectory(prefix='ocean-native-installer-test-') as direc
         metadata=json.loads((destination/'installation.json').read_text())
         assert metadata['version']=='1.0.0' and metadata['commit']==commit,metadata
         assert metadata['build_date']=='2026-11-13T12:00:00Z',metadata
-        assert (destination/'src/sample.oc').is_file() and not (destination/'src/.git').exists()
+        source=destination/'src'
+        assert {path.relative_to(source).as_posix() for path in source.rglob('*')}=={
+            'sample.oc','net','net/nested files','net/nested files/[sample].oc',
+        }
+        assert (source/'sample.oc').read_text()=='package sample;\n'
+        assert (source/'net/nested files/[sample].oc').read_text()=='package nested;\n'
         assert 'Ocean compiler' in run(str(destination/'bin/ocean'),'--version')
         profiles={p:p.read_bytes() for p in home.glob('.*') if p.is_file()}
         result=invoke('2\n\n');assert '1.0.0' in result.stdout and 'install_date' in result.stdout
