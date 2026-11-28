@@ -55,6 +55,16 @@ jobs:
           path: .ocean-stdlib
           persist-credentials: false
 
+      - name: Install build and verification tools
+        run: |
+          packages=()
+          command -v ninja >/dev/null || packages+=(ninja-build)
+          command -v llvm-objdump >/dev/null || packages+=(llvm)
+          if (( ${#packages[@]} > 0 )); then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
+
       - name: Install target toolchains and cross-build the installers
         shell: bash
         env:
@@ -62,13 +72,13 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           export OCEAN_TARGET_DIR="$RUNNER_TEMP/ocean-targets"
-          ocean target --all
-          mkdir -p dist
           targets=(
             x86_64-linux aarch64-linux riscv64-linux
             x86_64-macos aarch64-macos
             x86_64-windows aarch64-windows
           )
+          ocean target "${targets[@]}"
+          mkdir -p dist
           for target in "${targets[@]}"; do
             os=${target#*-}
             staging="$RUNNER_TEMP/installer/$target"
@@ -95,12 +105,12 @@ jobs:
                 file -b "$staging/$binary" | grep -E 'statically linked|static-pie linked'
                 ;;
               macos)
-                imports=$(otool -L "$staging/$binary")
+                imports=$(llvm-objdump --macho --dylibs-used "$staging/$binary")
                 awk 'NR > 1 && $1 !~ /^\/(usr\/lib|System\/Library)\// { print; failed=1 }
-                  END { exit failed }' <<< "$imports"
+                  END { if (NR < 2) failed=1; exit failed }' <<< "$imports"
                 ;;
               windows)
-                imports=$(xcrun objdump -p "$staging/$binary")
+                imports=$(llvm-objdump -p "$staging/$binary")
                 grep -q 'DLL Name:' <<< "$imports"
                 while read -r dll; do
                   case "$dll" in

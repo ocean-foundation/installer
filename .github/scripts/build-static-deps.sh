@@ -12,7 +12,9 @@ bundle_paths=("$OCEAN_TARGET_DIR"/*/"$target")
 test "${#bundle_paths[@]}" -eq 1
 bundle=${bundle_paths[0]}
 test -f "$bundle/installed"
-tools="$(dirname "$bundle")/host-aarch64-macos/bin"
+host_paths=("$(dirname "$bundle")"/host-*/bin)
+test "${#host_paths[@]}" -eq 1
+tools=${host_paths[0]}
 
 mkdir -p "$work" "$notices"
 cd "$work"
