@@ -35,6 +35,7 @@ fetch() {
 }
 
 # Match the compiler's managed Clang invocation when building C dependencies.
+# Keep these flags in sync with managedClangArgs in ocean's compiler/driver/target.oc.
 export TARGET_CLANG="$tools/clang"
 export TARGET_LINKER="$tools/ld.lld"
 export TARGET_BUNDLE="$bundle"
@@ -55,7 +56,7 @@ if [[ "$TARGET_OS" == linux ]]; then
     --gcc-toolchain="$TARGET_BUNDLE/sysroot/usr"
     "-Wl,-rpath-link,$TARGET_BUNDLE/lib")
 else
-  flags=(--sysroot="$TARGET_BUNDLE" --rtlib=compiler-rt
+  flags=(--sysroot="$TARGET_BUNDLE" --rtlib=compiler-rt --unwindlib=none
     -resource-dir="$TARGET_RESOURCE_DIR")
 fi
 exec "$TARGET_CLANG" --no-default-config -Qunused-arguments --target="$TARGET_TRIPLE" \
