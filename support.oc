@@ -53,6 +53,13 @@ func commandOutput(name string, args ...string) string {
     return output.unwrap();
 }
 func command(name string, args ...string) string { return trim(commandOutput(name, args...)); }
+func commandQuiet(name string, args ...string) string {
+    if (cleanupMode) extern.ocean_process_clear_interrupt();
+    require(cleanupMode || extern.ocean_process_interrupted() == 0, "installation cancelled");
+    c := exec.Command(name, args...); output := c.CombinedOutput();
+    require(!output.hasError(), "command failed: " + name + ": " + (output.hasError() ? output.error() : ""));
+    return trim(output.unwrap());
+}
 func ps(script string) string {
     return command("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); " + script);
 }
