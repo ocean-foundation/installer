@@ -114,6 +114,7 @@ with tempfile.TemporaryDirectory(prefix='ocean-native-installer-test-') as direc
             assert list(temp.iterdir())==[],list(temp.iterdir())
             return result
         result=invoke('2\ny\n1\nlatest\n',True)
+        assert '[new tag]' not in result.stderr and 'origin/stable' not in result.stderr and 'origin/main' not in result.stderr,result.stderr
         assert '9.0.0' not in result.stdout,result.stdout
         assert 'nightly-2026.11.15' in result.stdout,result.stdout
         assert result.stdout.count('. 1.0.0')==1,result.stdout
