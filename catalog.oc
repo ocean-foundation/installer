@@ -49,9 +49,9 @@ func catalog(work string) []Release {
     repo := pathJoin(work, "compiler.git"); command("git", "init", "--bare", repo);
     hasStable := command("git", "ls-remote", "--heads", "https://github.com/ocean-foundation/ocean.git", "refs/heads/stable") != "";
     if (hasStable) {
-        command("git", "-C", repo, "fetch", "--filter=blob:none", "--tags", "--no-recurse-submodules", "https://github.com/ocean-foundation/ocean.git", "+refs/heads/stable:refs/remotes/origin/stable", "+refs/heads/main:refs/remotes/origin/main");
+        commandQuiet("git", "-C", repo, "fetch", "--quiet", "--filter=blob:none", "--tags", "--no-recurse-submodules", "https://github.com/ocean-foundation/ocean.git", "+refs/heads/stable:refs/remotes/origin/stable", "+refs/heads/main:refs/remotes/origin/main");
     } else {
-        command("git", "-C", repo, "fetch", "--filter=blob:none", "--tags", "--no-recurse-submodules", "https://github.com/ocean-foundation/ocean.git", "+refs/heads/main:refs/remotes/origin/main");
+        commandQuiet("git", "-C", repo, "fetch", "--quiet", "--filter=blob:none", "--tags", "--no-recurse-submodules", "https://github.com/ocean-foundation/ocean.git", "+refs/heads/main:refs/remotes/origin/main");
     }
     tags := []string{};
     if (hasStable) {
