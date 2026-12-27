@@ -1,12 +1,9 @@
 package main;
-import "net/http";
-import "time";
 import "io";
 import "threads";
 
 struct Release { version string; commit string; sourceCommit string; url string; digest string; dependenciesURL string; dependenciesDigest string; prerelease bool; stable bool; nightly bool; reason string; }
 apiBase: string;
-httpCancel: http.Cancellation;
 func allowedURL(url string) bool { return starts(url, "https://") || starts(url, "http://127.0.0.1:"); }
 func redirectURL(base string, location string) string {
     if (starts(location, "https://") || starts(location, "http://")) return location;
@@ -17,28 +14,21 @@ func redirectURL(base string, location string) string {
     at := len(base) - 1; for (at > scheme+2 && base[at] != '/') at--;
     return base[:at+1] + location;
 }
-func get(url string, limit int) string {
-    client: http.Client; client.Timeout = (limit > 32*1024*1024 ? 600 : 120) * time.Second; client.MaxResponseBytes = limit;
-    for (redirects := 0; redirects < 10; redirects++) {
-        require(allowedURL(url), "download requires HTTPS");
-        request := http.NewRequestWithCancel(&httpCancel, "GET", url, "").unwrap();
-        request.Header.Set("User-Agent", "ocean-installer");
-        if (starts(url, apiBase + "/")) {
-            request.Header.Set("Accept", "application/vnd.github+json");
-            token := environment("GITHUB_TOKEN");
-            if (token != "" && starts(apiBase, "https://")) request.Header.Set("Authorization", "Bearer " + token);
-        }
-        response := client.Do(request).unwrap();
-        if (response.StatusCode >= 300 && response.StatusCode <= 399) {
-            location := response.Header.Get("Location"); require(location != "", "redirect has no Location");
-            url = redirectURL(url, location); continue;
-        }
-        require(response.StatusCode >= 200 && response.StatusCode < 300, "HTTP " + io.Sprint(response.StatusCode) + " fetching " + url);
-        return response.Body;
-    }
-    panic "too many download redirects";
+// Use the same libcurl transport as the archives. Ocean v0.9.4's HTTP
+// client loads the host libssl for TLS metadata, which can crash static builds.
+struct catalogBody { bytes []i8; }
+
+func (body *catalogBody) Write(data string) Result<int> {
+    body.bytes.append(data...);
+    return .value(len(data));
 }
-func api(path string) any { return decode(get(apiBase + path, 32 * 1024 * 1024)); }
+
+func api(path string) any {
+    body: catalogBody;
+    download(apiBase + path, &body, 32 * 1024 * 1024, "");
+    return decode(body.bytes -> string);
+}
+
 func nightlyTag(tag string) bool {
     if (tag == "nightly") return true; // Legacy release tag.
     if (len(tag) != 18 || !starts(tag,"nightly-") || tag[12] != '.' || tag[15] != '.') return false;

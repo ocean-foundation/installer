@@ -8,6 +8,7 @@ import "time";
 // Streaming HTTP/HTTPS file downloader with live terminal progress bar.
 // Uses the same verified libcurl CONNECT_ONLY transport pattern as stdlib net/http
 // so large release archives stream directly to disk with real-time byte progress.
+extern i32 ocean_process_interrupted();
 extern i32 curl_global_init(int flags);
 extern *void curl_easy_init();
 extern void curl_easy_cleanup(*void handle);
@@ -66,7 +67,7 @@ func downloadPollBudget(deadline int) i32 {
 }
 
 func checkDownloadInterrupt(deadline int) {
-    require(!httpCancel.Canceled(), "download cancelled");
+    require(extern.ocean_process_interrupted() == 0, "download cancelled");
     if (deadline > 0) require(time.Monotonic() < deadline, "download timeout exceeded");
 }
 
@@ -322,12 +323,13 @@ func newProgressTracker(label string, total int) progressTracker {
         startNs: nowNs,
         lastRenderNs: 0,
         tick: 0,
-        tty: stdoutIsTTY(),
+        tty: label != "" && stdoutIsTTY(),
         drawn: false
     };
 }
 
 func (p *progressTracker) start() {
+    if (p.label == "") return;
     if (p.tty) {
         p.render(false, true);
     } else {
@@ -369,7 +371,7 @@ func (p *progressTracker) abort() {
     }
 }
 
-// Streaming chunked transfer-encoding decoder writing directly to an os.File.
+// Streaming chunked transfer-encoding decoder for both release metadata and archive downloads.
 struct chunkDecoder {
     state int; // 0=size line, 1=chunk data, 2=chunk CRLF, 3=trailers, 4=done
     buf string;
@@ -392,7 +394,7 @@ func parseHexSize(line string) int {
     return size;
 }
 
-func (d *chunkDecoder) feed(data string, out os.File, progress *progressTracker) {
+func (d *chunkDecoder) feed(data string, out io.Writer, progress *progressTracker) {
     d.buf += data;
     for (;;) {
         if (d.state == 0) {
@@ -436,6 +438,12 @@ func (d *chunkDecoder) feed(data string, out os.File, progress *progressTracker)
 }
 
 func downloadFile(url string, destination string, limit int, label string) {
+    file := os.Open(destination, os.FileMode.BinaryWrite).unwrap();
+    defer file.Close();
+    download(url, file, limit, label);
+}
+
+func download(url string, out io.Writer, limit int, label string) {
     require(initDownloadCurl(), "libcurl 7.68+ with TLS and asynchronous DNS required");
     timeoutNs := (limit > 32 * 1024 * 1024 ? 600 : 120) * time.Second;
     deadline := time.Monotonic() + timeoutNs;
@@ -443,14 +451,14 @@ func downloadFile(url string, destination string, limit int, label string) {
         checkDownloadInterrupt(deadline);
         require(allowedURL(url), "download requires HTTPS");
         t := parseDownloadURL(url);
-        redirect, nextURL := downloadAttempt(url, t, destination, limit, label, deadline);
+        redirect, nextURL := downloadAttempt(url, t, out, limit, label, deadline);
         if (!redirect) return;
         url = nextURL;
     }
     panic "too many download redirects";
 }
 
-func downloadAttempt(url string, t parsedURL, destination string, limit int, label string, deadline int) (bool, string) {
+func downloadAttempt(url string, t parsedURL, out io.Writer, limit int, label string, deadline int) (bool, string) {
     easy := extern.curl_easy_init();
     require((easy -> int) != 0, "download transport allocation failed");
     defer extern.curl_easy_cleanup(easy);
@@ -559,9 +567,6 @@ func downloadAttempt(url string, t parsedURL, destination string, limit int, lab
     require(head.statusCode >= 200 && head.statusCode < 300, "HTTP " + io.Sprint(head.statusCode) + " fetching " + url);
     if (head.contentLength >= 0) require(head.contentLength <= limit, "download exceeds size limit");
 
-    outFile := os.Open(destination, os.FileMode.BinaryWrite).unwrap();
-    defer outFile.Close();
-
     progress := newProgressTracker(label, head.contentLength);
     completed := false;
     defer func() { if (!completed) progress.abort(); }();
@@ -569,7 +574,7 @@ func downloadAttempt(url string, t parsedURL, destination string, limit int, lab
 
     if (head.chunked) {
         decoder := chunkDecoder{limit: limit};
-        if (len(bodyStart) > 0) decoder.feed(bodyStart, outFile, &progress);
+        if (len(bodyStart) > 0) decoder.feed(bodyStart, out, &progress);
         for (decoder.state != 4) {
             checkDownloadInterrupt(deadline);
             count: uint;
@@ -577,14 +582,14 @@ func downloadAttempt(url string, t parsedURL, destination string, limit int, lab
             if (status == curlErrAgain) { time.Sleep(downloadPollBudget(deadline) -> int * time.Millisecond); continue; }
             require(status == 0, "download receive failed");
             if (count == 0) break;
-            decoder.feed(chunk[:count -> int] -> string, outFile, &progress);
+            decoder.feed(chunk[:count -> int] -> string, out, &progress);
         }
         require(decoder.state == 4, "truncated chunked download");
     } else if (head.contentLength >= 0) {
         received := 0;
         if (len(bodyStart) > 0) {
             require(len(bodyStart) <= head.contentLength, "download body length mismatch");
-            outFile.Write(bodyStart).unwrap();
+            out.Write(bodyStart).unwrap();
             received += len(bodyStart);
             progress.add(len(bodyStart));
         }
@@ -597,7 +602,7 @@ func downloadAttempt(url string, t parsedURL, destination string, limit int, lab
             if (count == 0) break;
             n := count -> int;
             require(n <= head.contentLength - received, "download body length mismatch");
-            outFile.Write(chunk[:n] -> string).unwrap();
+            out.Write(chunk[:n] -> string).unwrap();
             received += n;
             progress.add(n);
         }
@@ -606,7 +611,7 @@ func downloadAttempt(url string, t parsedURL, destination string, limit int, lab
         received := 0;
         if (len(bodyStart) > 0) {
             require(len(bodyStart) <= limit, "download exceeds size limit");
-            outFile.Write(bodyStart).unwrap();
+            out.Write(bodyStart).unwrap();
             received += len(bodyStart);
             progress.add(len(bodyStart));
         }
@@ -619,7 +624,7 @@ func downloadAttempt(url string, t parsedURL, destination string, limit int, lab
             if (count == 0) break;
             n := count -> int;
             require(n <= limit - received, "download exceeds size limit");
-            outFile.Write(chunk[:n] -> string).unwrap();
+            out.Write(chunk[:n] -> string).unwrap();
             received += n;
             progress.add(n);
         }

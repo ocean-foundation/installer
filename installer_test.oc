@@ -297,6 +297,18 @@ func TestParseResponseHead(t *testing.T) {
 }
 
 @test
+func TestChunkedCatalogBody(t *testing.T) {
+    body: catalogBody;
+    decoder := chunkDecoder{limit: 32};
+    progress := newProgressTracker("", -1);
+    decoder.feed("2\r\n[{\r\nF\r\n\"tag_name\":", &body, &progress);
+    decoder.feed("\"v1\"\r\n2\r\n}]\r\n0\r\n\r\n", &body, &progress);
+    if (decoder.state != 4 || progress.tty || progress.downloaded != len(body.bytes)) t.Fatal("incomplete or noisy catalog transfer");
+    releases := array(decode(body.bytes -> string));
+    if (len(releases) != 1 || text(object(releases[0])["tag_name"]) != "v1") t.Fatal("catalog data lost across chunks");
+}
+
+@test
 func TestChunkDecoder(t *testing.T) {
     platform, architecture = target();
     work := temporary(); defer removeTree(work);

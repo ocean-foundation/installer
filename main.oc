@@ -2,15 +2,10 @@ package main;
 import "io";
 import "os";
 import "os/exec";
-import "threads";
-import "time";
-import "net/http";
 
 extern void ocean_process_watch();
-extern i32 ocean_process_interrupted();
 extern buffer<i8> ocean_process_argument(int index);
 extern void free(*void pointer);
-stopWatch: http.Cancellation;
 dependencyMode: string;
 func main() (status int) {
     status = 1;
@@ -33,13 +28,6 @@ func main() (status int) {
     require(len(args) == 1 || noTUI,"unknown installer arguments; use --help");
     useTUI = !noTUI && interactiveTUI();
     extern.ocean_process_watch();
-    watcher := threads.Spawn(func() {
-        for (!stopWatch.Canceled()) {
-            if (extern.ocean_process_interrupted() != 0) { httpCancel.Cancel(); break; }
-            time.Sleep(20 * time.Millisecond);
-        }
-    });
-    defer func() { stopWatch.Cancel(); threads.Await(watcher); }();
     require(!exec.LookPath("git").hasError(), "Git must be installed and available on PATH");
     apiBase = environment("OCEAN_INSTALLER_API_BASE"); if (apiBase == "") apiBase = "https://api.github.com";
     require(allowedURL(apiBase),"API base must use HTTPS");
@@ -52,7 +40,7 @@ func main() (status int) {
         dependencyMode = dependencyChoice(plan); plan = configureDependencies(plan,dependencyMode);
     }
     work := temporary(); defer func() { cleanupMode = true; removeTree(work); }();
-    if (useTUI) io.Println("\nFetching available Ocean releases...");
+    io.Println("\nFetching available Ocean releases...");
     releases := catalog(work);
     release := useTUI ? runVersionTUI(releases) : chooseVersion(releases);
     payload := prepare(work,release); plan["payload"] = payload;
