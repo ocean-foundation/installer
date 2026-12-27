@@ -4,6 +4,7 @@ import "testing";
 import "term/tui";
 import "time";
 
+@test
 func TestVersionMetadata(t *testing.T) {
     release: Release; release.version = "1.2.3"; release.commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     data := compilerInfo("   __    __    _____ _____ _____ _____ _  _ \n__/  \\__/     |  _  |  ___|  ___|  _  | \\| |\n\nOcean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2026\n",release);
@@ -11,12 +12,14 @@ func TestVersionMetadata(t *testing.T) {
     plain := compilerInfo("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2026\n",release);
     if (text(plain["build_date"]) != "2026-11-14T01:02:03Z" || text(plain["commit_date"]) != "2026-11-13") t.Fatal("plain metadata mismatch");
 }
+@test
 func TestProfileBlock(t *testing.T) {
     block := entry("unused","# >>> Ocean installer >>>\nexport PATH='/a b':\"$PATH\"\n# <<< Ocean installer <<<\n",false);
     first := editProfile("# user settings\n",block);
     if (editProfile(first,block) != first || !starts(first,"# user settings")) t.Fatal("profile edit is not idempotent");
     if (psQuote("a'b") != "'a''b'" || shQuote("a'b") != "'a'\"'\"'b'") t.Fatal("path quoting");
 }
+@test
 func TestLatestSelection(t *testing.T) {
     beta: Release; beta.version="2.0.0-beta";beta.prerelease=true;beta.nightly=true;
     stable: Release;stable.version="1.0.0";stable.stable=true;
@@ -27,6 +30,7 @@ func TestLatestSelection(t *testing.T) {
     beta.stable=true;
     if (latest([]Release{beta},false) != -1 || latest([]Release{unavailable},true) != -1) t.Fatal("unavailable/prerelease stable selection");
 }
+@test
 func TestRedirectsAndDependencyPlans(t *testing.T) {
     if (redirectURL("https://example.com/a/b","/asset") != "https://example.com/asset") t.Fatal("root redirect");
     if (redirectURL("https://example.com/a/b","asset") != "https://example.com/a/asset") t.Fatal("relative redirect");
@@ -55,6 +59,7 @@ func archiveRejected(bytes string, path string) (rejected bool) {
     defer func(){ value:=recover();if(value!=null)rejected=true; }();
     unpack(bytes,path,"ocean");return;
 }
+@test
 func TestArchiveValidation(t *testing.T) {
     platform,architecture=target();
     work:=temporary();defer removeTree(work);path:=pathJoin(work,"compiler");
@@ -65,6 +70,7 @@ func TestArchiveValidation(t *testing.T) {
     if(!archiveRejected("truncated",path))t.Fatal("truncation accepted");
 }
 
+@test
 func TestOptionalPlanFields(t *testing.T) {
     plan := make(map[string]any);
     if (optionalText(plan,"owner") != "" || optionalText(plan,"extraBin") != "") t.Fatal("missing optional plan field");
@@ -72,6 +78,15 @@ func TestOptionalPlanFields(t *testing.T) {
     if (optionalText(plan,"owner") != "1000:1000" || optionalText(plan,"extraBin") != "C:/Ocean/bin") t.Fatal("optional plan field lost");
 }
 
+@test
+func TestTagCommits(t *testing.T) {
+    tags := tagCommits("branch refs/heads/main\nlight refs/tags/v1\ntag refs/tags/v2\ncommit refs/tags/v2^{}", " ");
+    if (len(tags) != 2 || tags["v1"] != "light" || tags["v2"] != "commit") t.Fatal("incorrect compiler tag commits");
+    source := tagCommits("commit\trefs/tags/v3^{}\ntag\trefs/tags/v3", "\t");
+    if (source["v3"] != "commit") t.Fatal("tag object overwrote the peeled stdlib commit");
+}
+
+@test
 func TestNightlyTagNames(t *testing.T) {
     if (!nightlyTag("nightly-2026.11.15") || !nightlyTag("nightly")) t.Fatal("nightly tag rejected");
     for (_,tag:=range []string{"2.0.0-beta","nightly-2026.1.15","nightly-2026.13.15","nightly-2026.11.00","nightly-202x.11.15"}) {
@@ -79,6 +94,7 @@ func TestNightlyTagNames(t *testing.T) {
     }
 }
 
+@test
 func TestTUIEditTextInput(t *testing.T) {
     s := "";
     s = editTextInput(s, tui.KeyMsg{Key: "rune", Text: "/"});
@@ -102,6 +118,7 @@ func realTempDir() string {
     return work;
 }
 
+@test
 func TestTUISelectModel(t *testing.T) {
     model := selectModel{
         prompt: "Choose scope:",
@@ -122,27 +139,22 @@ func TestTUISelectModel(t *testing.T) {
     if (!hotkey.confirmed || hotkey.cursor != 2 || cmd == tui.NoCmd) t.Fatal("numeric hotkey did not select option");
 }
 
+@test
 func TestTUIInputModelValidation(t *testing.T) {
     platform, architecture = target();
     work := realTempDir(); defer removeTree(work);
     dest := pathJoin(work, "ocean");
-    pathPrompt := inputModel{prompt: "Directory:", mode: "path", value: "relative/path"};
+    pathPrompt := inputModel{prompt: "Directory:", value: "relative/path"};
     pathPrompt.Update(tui.KeyMsg{Key: "enter"});
     if (pathPrompt.confirmed || pathPrompt.err == "") t.Fatal("invalid relative path was accepted");
     pathPrompt.value = dest;
     _, cmd := pathPrompt.Update(tui.KeyMsg{Key: "enter"});
     if (!pathPrompt.confirmed || pathPrompt.normalized != dest || cmd == tui.NoCmd) t.Fatal("valid custom path was not accepted");
-    replacePrompt := inputModel{prompt: "Confirm:", mode: "exact", expected: "remove " + dest, value: "wrong"};
-    replacePrompt.Update(tui.KeyMsg{Key: "enter"});
-    if (replacePrompt.confirmed || replacePrompt.err == "") t.Fatal("wrong replace confirmation was accepted");
-    replacePrompt.value = "remove " + dest;
-    _, cmd = replacePrompt.Update(tui.KeyMsg{Key: "enter"});
-    if (!replacePrompt.confirmed || cmd == tui.NoCmd) t.Fatal("exact replace confirmation did not confirm");
-    cancelPrompt := inputModel{prompt: "Confirm:", mode: "exact", expected: "remove " + dest};
+    cancelPrompt := inputModel{prompt: "Directory:"};
     _, cmd = cancelPrompt.Update(tui.KeyMsg{Key: "ctrl+c"});
     if (!cancelPrompt.cancelled || cmd == tui.NoCmd) t.Fatal("ctrl+c did not cancel input");
     // Deleting text in inline mode must pad the input line to width - 1 so old cursor cells are overwritten.
-    padded := inputModel{prompt: "Directory:", mode: "path", width: 30};
+    padded := inputModel{prompt: "Directory:", width: 30};
     padded.Update(tui.WindowSizeMsg{Width: 40, Height: 24});
     padded.Update(tui.KeyMsg{Key: "rune", Text: "a"});
     padded.Update(tui.KeyMsg{Key: "rune", Text: "b"});
@@ -158,6 +170,7 @@ func TestTUIInputModelValidation(t *testing.T) {
     if (index(trailing, "   ") < 0) t.Fatal("input line not padded with spaces after cursor to clear deleted text");
 }
 
+@test
 func TestTUIVersionModelSelection(t *testing.T) {
     platform, architecture = target();
     unavailable: Release; unavailable.version = "0.5.0"; unavailable.stable = true; unavailable.reason = "no binary";
@@ -188,6 +201,7 @@ func TestTUIVersionModelSelection(t *testing.T) {
     if (!model.confirmed || model.options[model.filtered[model.cursor]].releaseIndex != 0 || cmd == tui.NoCmd) t.Fatal("filtered nightly selection failed");
 }
 
+@test
 func TestTUIVersionSearchScroll(t *testing.T) {
     stable: Release; stable.version = "1.0.0"; stable.stable = true;
     model := newVersionModel([]Release{stable});
@@ -200,6 +214,34 @@ func TestTUIVersionSearchScroll(t *testing.T) {
     if (index(model.View(), "Search:") < 0) t.Fatal("version view missing search bar");
 }
 
+@test
+func TestReplacementCountdown(t *testing.T) {
+    model := confirmModel{replacement: true, secondsLeft: replacementDelay};
+    cmd := model.Init();
+    for (_, hint := range []string{"3s", "2s", "1s"}) {
+        view := model.View();
+        if (cmd == tui.NoCmd || index(view, hint) < 0 || index(view, "\x1b[2;90m❯ No      Yes") < 0) t.Fatal("missing disabled countdown");
+        for (_, key := range []tui.KeyMsg{tui.KeyMsg{Key: "right"}, tui.KeyMsg{Key: "rune", Text: "y"}, tui.KeyMsg{Key: "rune", Text: "n"}, tui.KeyMsg{Key: "enter"}}) {
+            _, effect := model.Update(key);
+            if (effect != tui.NoCmd || model.selected || model.decided) t.Fatal("input accepted during countdown");
+        }
+        _, cmd = model.Update(replacementTick{});
+    }
+    if (cmd != tui.NoCmd || index(model.View(), "Ready in") >= 0) t.Fatal("countdown did not finish");
+    _, cmd = model.Update(tui.KeyMsg{Key: "enter"});
+    if (!model.decided || model.selected || cmd == tui.NoCmd) t.Fatal("replacement did not default to No");
+
+    accept := confirmModel{replacement: true};
+    accept.Update(tui.KeyMsg{Key: "rune", Text: "y"});
+    if (!accept.selected || accept.decided) t.Fatal("Yes should require Enter");
+    _, cmd = accept.Update(tui.KeyMsg{Key: "enter"});
+    if (!accept.decided || !accept.selected || cmd == tui.NoCmd) t.Fatal("could not confirm replacement");
+    cancel := confirmModel{replacement: true, secondsLeft: replacementDelay};
+    _, cmd = cancel.Update(tui.KeyMsg{Key: "esc"});
+    if (!cancel.cancelled || cmd == tui.NoCmd) t.Fatal("cannot cancel during countdown");
+}
+
+@test
 func TestTUIConfirmModel(t *testing.T) {
     model := confirmModel{title: "Proceed?", detail: "Details", selected: false};
     if (index(model.View(), "Proceed?") < 0) t.Fatal("confirm view missing title");
@@ -209,6 +251,7 @@ func TestTUIConfirmModel(t *testing.T) {
     if (!model.decided || !model.selected || cmd == tui.NoCmd) t.Fatal("enter did not confirm");
 }
 
+@test
 func TestFormatBytesAndDuration(t *testing.T) {
     if (formatBytes(0) != "0 B" || formatBytes(512) != "512 B") t.Fatal("bytes formatting");
     if (formatBytes(1024) != "1.0 KB" || formatBytes(1536) != "1.5 KB") t.Fatal("kilobytes formatting");
@@ -218,6 +261,7 @@ func TestFormatBytesAndDuration(t *testing.T) {
     if (formatDuration(65) != "1m05s" || formatDuration(3720) != "1h02m") t.Fatal("minutes/hours formatting");
 }
 
+@test
 func TestRenderProgressBar(t *testing.T) {
     mid := renderProgressBar("Downloading compiler", 5 * 1024 * 1024, 10 * 1024 * 1024, 2 * time.Second, 100, 1, false, false);
     if (index(mid, "Downloading compiler") < 0 || index(mid, "50%") < 0 || index(mid, "5.0 MB / 10.0 MB") < 0 || index(mid, "2.5 MB/s") < 0 || index(mid, "ETA 2s") < 0) {
@@ -242,6 +286,7 @@ func TestRenderProgressBar(t *testing.T) {
     if (index(narrow, "50%") < 0 || index(narrow, "ETA") >= 0) t.Fatal("narrow progress bar did not drop ETA to avoid wrapping: " + narrow);
 }
 
+@test
 func TestParseResponseHead(t *testing.T) {
     ok := parseResponseHead("HTTP/1.1 200 OK\r\nContent-Length: 12345\r\nContent-Type: application/octet-stream");
     if (ok.statusCode != 200 || ok.contentLength != 12345 || ok.chunked) t.Fatal("200 Content-Length parse failed");
@@ -251,6 +296,7 @@ func TestParseResponseHead(t *testing.T) {
     if (chunked.statusCode != 200 || !chunked.chunked || chunked.contentLength != -1) t.Fatal("chunked header parse failed");
 }
 
+@test
 func TestChunkDecoder(t *testing.T) {
     platform, architecture = target();
     work := temporary(); defer removeTree(work);

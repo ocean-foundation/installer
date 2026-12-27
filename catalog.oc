@@ -2,6 +2,7 @@ package main;
 import "net/http";
 import "time";
 import "io";
+import "threads";
 
 struct Release { version string; commit string; sourceCommit string; url string; digest string; dependenciesURL string; dependenciesDigest string; prerelease bool; stable bool; nightly bool; reason string; }
 apiBase: string;
@@ -45,45 +46,83 @@ func nightlyTag(tag string) bool {
     month:=io.ParseInt(tag[13:15]).unwrap();day:=io.ParseInt(tag[16:18]).unwrap();
     return month>=1 && month<=12 && day>=1 && day<=31;
 }
-func catalog(work string) []Release {
-    repo := pathJoin(work, "compiler.git"); command("git", "init", "--bare", repo);
-    hasStable := command("git", "ls-remote", "--heads", "https://github.com/ocean-foundation/ocean.git", "refs/heads/stable") != "";
-    if (hasStable) {
-        commandQuiet("git", "-C", repo, "fetch", "--quiet", "--filter=blob:none", "--tags", "--no-recurse-submodules", "https://github.com/ocean-foundation/ocean.git", "+refs/heads/stable:refs/remotes/origin/stable", "+refs/heads/main:refs/remotes/origin/main");
-    } else {
-        commandQuiet("git", "-C", repo, "fetch", "--quiet", "--filter=blob:none", "--tags", "--no-recurse-submodules", "https://github.com/ocean-foundation/ocean.git", "+refs/heads/main:refs/remotes/origin/main");
+// Both show-ref -d and ls-remote list annotated tags twice. Prefer the
+// peeled commit over the tag object, retaining lightweight tags as-is.
+func tagCommits(refs string, separator string) map[string]string {
+    commits := make(map[string]string);
+    for (_, line := range split(refs, "\n")) {
+        parts := split(line, separator); if (len(parts) != 2 || !starts(parts[1], "refs/tags/")) continue;
+        name := parts[1][10:]; if (ends(name, "^{}")) commits[name[:len(name)-3]] = parts[0];
+        else { _, found := commits[name]; if (!found) commits[name] = parts[0]; }
     }
-    tags := []string{};
-    if (hasStable) {
-        tags = split(command("git", "-C", repo, "for-each-ref", "--merged=refs/remotes/origin/stable", "--merged=refs/remotes/origin/main", "--sort=-version:refname", "--format=%(refname:strip=2)", "refs/tags"), "\n");
-    } else {
-        tags = split(command("git", "-C", repo, "for-each-ref", "--merged=refs/remotes/origin/main", "--sort=-version:refname", "--format=%(refname:strip=2)", "refs/tags"), "\n");
-    }
-    stableTags := make(map[string]bool); mainTags := make(map[string]bool);
-    if (hasStable) {
-        for (_, tag := range split(command("git", "-C", repo, "tag", "--merged", "refs/remotes/origin/stable"), "\n")) stableTags[tag] = true;
-    }
-    for (_, tag := range split(command("git", "-C", repo, "tag", "--merged", "refs/remotes/origin/main"), "\n")) mainTags[tag] = true;
-    source := make(map[string]string);
-    remote := command("git", "ls-remote", "--tags", "https://github.com/ocean-foundation/ocean-src.git");
-    for (_, line := range split(remote, "\n")) {
-        parts := split(line, "\t"); if (len(parts) != 2 || !starts(parts[1], "refs/tags/")) continue;
-        name := parts[1][10:]; if (ends(name, "^{}")) source[name[:len(name)-3]] = parts[0];
-        else { _, found := source[name]; if (!found) source[name] = parts[0]; }
-    }
+    return commits;
+}
+
+func publishedReleases() map[string]any {
     published := make(map[string]any);
     for (page := 1; ; page++) {
         items := array(api("/repos/ocean-foundation/ocean/releases?per_page=100&page=" + io.Sprint(page)));
         for (_, value := range items) { release := object(value); if (!flag(release["draft"])) published[text(release["tag_name"])] = value; }
         if (len(items) < 100) break;
     }
+    return published;
+}
+
+// Each lookup owns its result until the caller joins the worker. Propagate
+// failures on the installer thread so normal cleanup and reporting still run.
+func catalogWorker(job func(), failure *string) int {
+    return threads.Spawn(func() {
+        defer func() {
+            message := recover();
+            if (message != null) *failure = io.Sprint(message);
+        }();
+        job();
+    });
+}
+
+func catalog(work string) []Release {
+    published: map[string]any;
+    source: map[string]string;
+    releasesOut := &published;
+    sourceOut := &source;
+    apiError := "";
+    sourceError := "";
+    apiJob := catalogWorker(func() { *releasesOut = publishedReleases(); }, &apiError);
+    defer threads.Await(apiJob);
+    sourceJob := catalogWorker(func() {
+        remote := command("git", "ls-remote", "--tags", "https://github.com/ocean-foundation/ocean-src.git");
+        *sourceOut = tagCommits(remote, "\t");
+    }, &sourceError);
+    defer threads.Await(sourceJob);
+
+    // Reachability and commit dates only need commits and tags, never trees or blobs.
+    repo := pathJoin(work, "compiler.git");
+    command("git", "init", "--quiet", "--bare", repo);
+    url := "https://github.com/ocean-foundation/ocean.git";
+    hasStable := command("git", "ls-remote", "--heads", url, "refs/heads/stable") != "";
+    fetch := []string{"-C", repo, "fetch", "--quiet", "--filter=tree:0", "--tags", "--no-recurse-submodules", url, "+refs/heads/main:refs/remotes/origin/main"};
+    if (hasStable) fetch.append("+refs/heads/stable:refs/remotes/origin/stable");
+    commandQuiet("git", fetch...);
+    tags := split(command("git", "-C", repo, "for-each-ref", "--sort=-version:refname", "--format=%(refname:strip=2)", "refs/tags"), "\n");
+    commits := tagCommits(command("git", "-C", repo, "show-ref", "--dereference"), " ");
+    stableTags := make(map[string]bool); mainTags := make(map[string]bool);
+    if (hasStable) {
+        for (_, tag := range split(command("git", "-C", repo, "tag", "--merged", "refs/remotes/origin/stable"), "\n")) stableTags[tag] = true;
+    }
+    for (_, tag := range split(command("git", "-C", repo, "tag", "--merged", "refs/remotes/origin/main"), "\n")) mainTags[tag] = true;
+
+    threads.Await(sourceJob);
+    require(sourceError == "", sourceError);
+    threads.Await(apiJob);
+    require(apiError == "", apiError);
     result := []Release{};
     for (_, tag := range tags) {
         if (tag == "") continue;
         _, onStable := stableTags[tag]; _, onMain := mainTags[tag];
         isNightly := nightlyTag(tag) && onMain;
         if (!onStable && !isNightly) continue;
-        item: Release; item.version = tag; item.sourceCommit = source[tag]; item.stable = onStable && !nightlyTag(tag); item.nightly = isNightly;
+        sourceCommit, _ := source[tag];
+        item := Release{version: tag, commit: commits[tag], sourceCommit: sourceCommit, stable: onStable && !nightlyTag(tag), nightly: isNightly};
         release, found := published[tag];
         if (found) {
             data := object(release); item.prerelease = flag(data["prerelease"]);
@@ -100,7 +139,6 @@ func catalog(work string) []Release {
         if (item.sourceCommit == "") item.reason = "no matching ocean-src tag";
         else if (item.url == "") item.reason = "no binary release for this target";
         else if (dependencyMode == "bundle" && item.dependenciesURL == "") item.reason = "no dependency bundle for this target";
-        item.commit = command("git", "-C", repo, "rev-parse", "--verify", "refs/tags/" + tag + "^{commit}");
         result.append(item);
     }
     return result;
