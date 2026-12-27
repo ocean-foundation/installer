@@ -4,6 +4,7 @@ import "os";
 import "os/exec";
 import "term";
 import "term/tui";
+import "time";
 
 useTUI: bool;
 
@@ -174,8 +175,6 @@ func runSelectTUI(prompt string, options []selectOption, initial int) int {
 struct inputModel {
     prompt string;
     value string;
-    mode string;     // "path" or "exact"
-    expected string; // used when mode == "exact"
     normalized string;
     err string;
     width int;
@@ -198,22 +197,9 @@ func (model *inputModel) Update(message tui.Msg) (tui.Model, tui.Cmd) {
                 return model, tui.Quit;
             }
             if (event.Key == "enter") {
-                trimmed := trim(model.value);
-                if (model.mode == "path") {
-                    normalized, err := tryNormalize(trimmed);
-                    if (err != "") { model.err = err; return model, tui.NoCmd; }
-                    model.normalized = normalized;
-                    model.confirmed = true;
-                    return model, tui.Quit;
-                }
-                if (model.mode == "exact") {
-                    if (trimmed != model.expected) {
-                        model.err = "Input must exactly match: " + model.expected;
-                        return model, tui.NoCmd;
-                    }
-                    model.confirmed = true;
-                    return model, tui.Quit;
-                }
+                normalized, err := tryNormalize(trim(model.value));
+                if (err != "") { model.err = err; return model, tui.NoCmd; }
+                model.normalized = normalized;
                 model.confirmed = true;
                 return model, tui.Quit;
             }
@@ -234,7 +220,6 @@ func (model *inputModel) View() string {
 func runPathInputTUI() string {
     model := inputModel{
         prompt: "Full installation directory (including ocean folder):",
-        mode: "path",
         width: 80
     };
     program := tui.NewProgram(&model, tui.Options{AltScreen: false, Mouse: false});
@@ -243,17 +228,51 @@ func runPathInputTUI() string {
     return model.normalized;
 }
 
-func runReplaceInputTUI(destination string) {
-    expected := "remove " + destination;
-    model := inputModel{
-        prompt: "Type \x1b[1m" + expected + "\x1b[0m to remove and replace this installation:",
-        mode: "exact",
-        expected: expected,
-        width: 80
-    };
-    program := tui.NewProgram(&model, tui.Options{AltScreen: false, Mouse: false});
-    program.Run().unwrap();
-    require(model.confirmed && !model.cancelled, "installation cancelled; existing directory preserved");
+replacementDelay: int = 3;
+struct replacementTick {}
+
+// In plain terminal mode, discard type-ahead without consuming scripted answers from pipes.
+func waitForReplacement() {
+    input := os.Stdin().unwrap();
+    if (!term.IsTerminal(input).unwrap()) return;
+    term.MakeRaw(input).unwrap();
+    defer term.Restore(input).unwrap();
+    for (left := replacementDelay; left > 0; left--) {
+        io.Print("Ready in ", left, "s... ").unwrap();
+        deadline := time.Monotonic() + time.Second;
+        for (;;) {
+            if (input.PollRead().unwrap() > 0) {
+                key := input.Readchunk(1).unwrap();
+                require(len(key) > 0 && key[0] != 3 && key[0] != 4, "installation cancelled");
+            } else if (time.Monotonic() >= deadline) break;
+            else time.Sleep(10 * time.Millisecond);
+        }
+    }
+    io.Print("\r\n").unwrap();
+}
+
+func confirmReplacement(destination string) {
+    warning := "WARNING: This will permanently delete ALL files and folders in";
+    question := "Replace the existing installation?";
+    accepted := false;
+    if (useTUI) {
+        printSection(0, 0, "Confirm Replacement");
+        for (_, line := range describeLines(destination)) io.Println("    \x1b[2m" + line + "\x1b[0m");
+        if (stdoutWidth() >= 46) {
+            io.Println("\n\x1b[1;31m  █   █  ▄▀▀▄  █▀▀▄  █▄  █  ▀█▀  █▄  █  ▄▀▀▀");
+            io.Println("  █ █ █  █▄▄█  █▄▄▀  █ ▀▄█   █   █ ▀▄█  █ ▀█");
+            io.Println("  ▀▄▀▄▀  █  █  █  █  █   █  ▄█▄  █   █  ▀▄▄▀\x1b[0m");
+        }
+        io.Println("\n\x1b[1;31m  " + warning + "\n  " + destination + "\x1b[0m\n");
+        model := confirmModel{title: question, replacement: true, secondsLeft: replacementDelay};
+        accepted = runConfirmTUI(&model);
+    } else {
+        describe(destination);
+        io.Println(warning, "\n  ", destination);
+        waitForReplacement();
+        accepted = yes(question);
+    }
+    require(accepted, "installation cancelled; existing directory preserved");
 }
 
 // Inline yes/no confirmation prompt (no alt screen).
@@ -261,25 +280,34 @@ struct confirmModel {
     title string;
     detail string;
     selected bool;
+    replacement bool;
+    secondsLeft int;
     decided bool;
     cancelled bool;
 }
 
-func (model *confirmModel) Init() tui.Cmd { return tui.NoCmd; }
+func (model *confirmModel) Init() tui.Cmd {
+    if (model.secondsLeft > 0) return tui.Tick(time.Second, replacementTick{});
+    return tui.NoCmd;
+}
 
 func (model *confirmModel) Update(message tui.Msg) (tui.Model, tui.Cmd) {
+    if (model.decided || model.cancelled) return model, tui.NoCmd;
     switch (event := message.(type)) {
+        case replacementTick:
+            if (model.secondsLeft > 0) model.secondsLeft--;
+            return model, model.Init();
         case tui.EOFMsg:
             model.cancelled = true;
             return model, tui.Quit;
         case tui.KeyMsg:
             if (event.Key == "ctrl+c" || event.Key == "esc") { model.cancelled = true; return model, tui.Quit; }
+            if (model.secondsLeft > 0) return model, tui.NoCmd;
             if (event.Key == "left" || event.Key == "right" || event.Key == "up" || event.Key == "down" || event.Key == "tab" || event.Text == "h" || event.Text == "l") {
                 model.selected = !model.selected;
-            } else if (event.Text == "y" || event.Text == "Y") {
-                model.selected = true; model.decided = true; return model, tui.Quit;
-            } else if (event.Text == "n" || event.Text == "N") {
-                model.selected = false; model.decided = true; return model, tui.Quit;
+            } else if (event.Text == "y" || event.Text == "Y" || event.Text == "n" || event.Text == "N") {
+                model.selected = event.Text == "y" || event.Text == "Y";
+                if (!model.replacement) { model.decided = true; return model, tui.Quit; }
             } else if (event.Key == "enter") {
                 model.decided = true; return model, tui.Quit;
             }
@@ -290,8 +318,15 @@ func (model *confirmModel) Update(message tui.Msg) (tui.Model, tui.Cmd) {
 func (model *confirmModel) View() string {
     out := "\x1b[1;36m  ? \x1b[0m\x1b[1m" + model.title + "\x1b[0m\n";
     if (model.detail != "") out += "    \x1b[2m" + model.detail + "\x1b[0m\n";
+    if (model.secondsLeft > 0) {
+        return out + "    \x1b[2;90m❯ No      Yes   (Ready in " + io.Sprint(model.secondsLeft) + "s)\x1b[0m";
+    }
     yesBtn := model.selected ? "\x1b[1;32m❯ Yes\x1b[0m" : "\x1b[2m  Yes\x1b[0m";
     noBtn := !model.selected ? "\x1b[1;32m❯ No\x1b[0m" : "\x1b[2m  No\x1b[0m";
+    if (model.replacement) {
+        if (model.selected) yesBtn = "\x1b[1;31m❯ Yes\x1b[0m";
+        return out + "    " + noBtn + "    " + yesBtn + "   \x1b[2m(←/→ or y/n Select · Enter Confirm)\x1b[0m";
+    }
     out += "    " + yesBtn + "    " + noBtn + "   \x1b[2m(←/→ Toggle · y/n · Enter Confirm)\x1b[0m";
     return out;
 }
@@ -302,7 +337,11 @@ func confirmPromptDefault(title string, detail string, defaultYes bool) bool {
         return yes(title);
     }
     model := confirmModel{title: title, detail: detail, selected: defaultYes};
-    program := tui.NewProgram(&model, tui.Options{AltScreen: false, Mouse: true});
+    return runConfirmTUI(&model);
+}
+
+func runConfirmTUI(model *confirmModel) bool {
+    program := tui.NewProgram(model, tui.Options{AltScreen: false, Mouse: true, Paste: model.replacement});
     program.Run().unwrap();
     return model.decided && !model.cancelled && model.selected;
 }
@@ -344,13 +383,7 @@ func runSetupTUI() (map[string]any, string) {
     }
 
     present := exists(destination);
-    if (present) {
-        printSection(0, 0, "Confirm Replacement");
-        io.Println("  Existing directory: \x1b[1m" + destination + "\x1b[0m");
-        for (_, line := range describeLines(destination)) io.Println("    \x1b[2m" + line + "\x1b[0m");
-        io.Println("\x1b[33m  Caution: replacement removes ALL directory contents after downloads validate.\x1b[0m");
-        runReplaceInputTUI(destination);
-    }
+    if (present) confirmReplacement(destination);
 
     // Step 2: Dependencies
     printSection(2, 3, "Dependencies");

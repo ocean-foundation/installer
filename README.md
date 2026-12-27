@@ -27,8 +27,12 @@ commit/date, build date, installation date, and stdlib commit.
 Choose a system directory (`/usr/local/lib/ocean` on Unix), a user directory
 (`~/.local/lib/ocean`), or an absolute custom directory. Windows defaults are
 Program Files/Ocean and LocalAppData/Ocean. The installer checks permissions and
-requests sudo or Windows elevation when required. Existing installations display
-their metadata (or unknown version) and require explicit removal confirmation.
+requests sudo or Windows elevation when required. For an existing directory, the
+installer shows its path and any installation metadata. Replacing it deletes
+everything in that directory. The terminal ignores selection and confirmation
+for three seconds, then defaults to **No**. Use the arrow keys or `y` to select
+**Yes** and press Enter to confirm. Plain-text mode uses `[y/N]` and skips the
+countdown for piped input.
 Installation and shell PATH changes use a backup and rollback on failure.
 
 Dependency options are skip, system package manager, or a matching release
@@ -44,7 +48,7 @@ PATH configuration supports Bash, Zsh, Fish, csh and POSIX shells on Unix, and
 the Windows user or machine environment. Open a new shell after installation.
 
 Pushing an installer version tag such as `v0.1.0` runs the release workflow.
-One macOS runner downloads the latest stable Ocean compiler and matching stdlib,
+An Ubuntu runner downloads the latest stable Ocean compiler and matching stdlib,
 installs the target toolchains, and cross-builds all seven native installers.
 The GitHub release contains a tar archive per target. Linux installers are
 statically linked and use the system CA store and c-ares for DNS. Windows
@@ -53,14 +57,8 @@ The Windows archives contain the executable and third-party license notices.
 macOS installers use the libraries provided by macOS. The compiler's dependency
 bundles are separate `ocean-deps_<tag>_<arch>-<os>.tar.xz` assets.
 
-Validation:
+Run the installer tests with Ocean.
 
 ```sh
 ocean test . --notty
-python3 test_native_installer.py ./ocean-installer
 ```
-
-Python is used only by the offline integration test driver, which creates local
-repositories and a loopback HTTP fixture. It also tests the serialized system-wide
-apply plan with a fake package manager and temporary profile paths. It never
-installs system packages or requires elevation.

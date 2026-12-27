@@ -114,10 +114,7 @@ func chooseDestination() map[string]any {
     destination = normalize(destination);
     global := choice == "1" || (choice == "3" && yes("Configure PATH for all users?"));
     present := exists(destination);
-    if (present) {
-        describe(destination); io.Println("Caution: replacement removes ALL directory contents after downloads validate.");
-        require(ask("Type 'remove " + destination + "' to remove and replace this installation: ","") == "remove " + destination, "installation cancelled; existing directory preserved");
-    }
+    if (present) confirmReplacement(destination);
     plan := pathPlan(destination,global); plan["replace"] = present;
     for (_, raw := range array(plan["entries"])) io.Println("PATH configuration: ",text(object(raw)["path"]));
     require(yes("Continue with these installation and PATH settings?"),"installation cancelled"); return plan;
