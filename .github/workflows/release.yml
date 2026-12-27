@@ -137,5 +137,11 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           COMPILER_TAG: ${{ steps.ocean.outputs.tag }}
         run: |
-          gh release create "$RELEASE_TAG" dist/*.tar --verify-tag \
-            --title "$RELEASE_TAG" --notes "Built with Ocean $COMPILER_TAG."
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            # Keep the existing release and its hand-edited notes on rebuilds.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)" = "$(git rev-parse HEAD)"
+            gh release upload "$RELEASE_TAG" dist/*.tar --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/*.tar --verify-tag \
+              --title "$RELEASE_TAG" --notes "Built with Ocean $COMPILER_TAG."
+          fi
