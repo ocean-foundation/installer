@@ -61,7 +61,7 @@ func compilerInfo(output string, release Release) map[string]any {
     expected := "Commit " + release.commit + " (";
     require(starts(lines[offset+1], expected), "compiler commit does not match selected tag");
     remainder := lines[offset+1][len(expected):]; at := index(remainder, "), built "); require(at == 10, "invalid compiler commit date");
-    date := remainder[:at]; built := remainder[at+9:];
+    date := remainder[:at]; built := trim(remainder[at+9:]);
     require(built != "", "invalid compiler build date");
     if (hasCopyright) require(lines[offset+2] == "Copyright Connor Egan " + date[:4], "invalid compiler copyright year");
     result := make(map[string]any); result["version"] = release.version; result["commit"] = release.commit;

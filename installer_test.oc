@@ -4,8 +4,8 @@ import "testing";
 import "term/tui";
 import "time";
 
-func compilerInfoRejected(output string, release Release) (rejected bool) {
-    defer func(){ value := recover(); if (value != null) rejected = true; }();
+func compilerInfoError(output string, release Release) (err string) {
+    defer func(){ value := recover(); if (value != null) err = text(value); }();
     _ = compilerInfo(output, release);
     return;
 }
@@ -26,9 +26,9 @@ func TestVersionMetadata(t *testing.T) {
     if (text(modernPlain["build_date"]) != "2027-01-01T16:52:00Z" || text(modernPlain["commit_date"]) != "2027-01-01") t.Fatal("modern plain metadata mismatch");
 
     // Reject mismatched copyright year, extra trailing lines, and empty build date.
-    if (!compilerInfoRejected("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2025\n", release)) t.Fatal("mismatched copyright year accepted");
-    if (!compilerInfoRejected("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built 2027-01-01T16:52:00Z\nextra line\n", release)) t.Fatal("unexpected trailing line accepted");
-    if (!compilerInfoRejected("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built \n", release)) t.Fatal("empty build date accepted");
+    if (compilerInfoError("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2025\n", release) != "invalid compiler copyright year") t.Fatal("mismatched copyright year not rejected as expected");
+    if (compilerInfoError("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built 2027-01-01T16:52:00Z\nextra line\n", release) != "compiler version does not match selected tag") t.Fatal("unexpected trailing line not rejected as expected");
+    if (compilerInfoError("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built \nCopyright Connor Egan 2027\n", release) != "invalid compiler build date") t.Fatal("empty build date not rejected as expected");
 }
 @test
 func TestProfileBlock(t *testing.T) {
