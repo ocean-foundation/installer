@@ -84,7 +84,7 @@ jobs:
             staging="$RUNNER_TEMP/installer/$target"
             mkdir -p "$staging"
             binary=ocean-installer
-            build_flags=()
+            build_flags=(--release "--target=$target")
             if [[ "$os" == windows ]]; then
               binary+=.exe
             fi
@@ -97,7 +97,7 @@ jobs:
               export PKG_CONFIG_LIBDIR=
             fi
             export PKG_CONFIG_PATH=
-            OCOS="$os" OCARCH="${target%-*}" ocean build "${build_flags[@]}" . -o "$staging/$binary"
+            ocean build "${build_flags[@]}" . -o "$staging/$binary"
             test -s "$staging/$binary"
 
             case "$os" in
