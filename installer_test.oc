@@ -4,13 +4,31 @@ import "testing";
 import "term/tui";
 import "time";
 
+func compilerInfoError(output string, release Release) (err string) {
+    defer func(){ value := recover(); if (value != null) err = text(value); }();
+    _ = compilerInfo(output, release);
+    return;
+}
+
 @test
 func TestVersionMetadata(t *testing.T) {
     release: Release; release.version = "1.2.3"; release.commit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    // Legacy format with copyright line (<= v0.10.0), with and without ASCII logo.
     data := compilerInfo("   __    __    _____ _____ _____ _____ _  _ \n__/  \\__/     |  _  |  ___|  ___|  _  | \\| |\n\nOcean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2026\n",release);
     if (text(data["build_date"]) != "2026-11-14T01:02:03Z" || text(data["commit_date"]) != "2026-11-13") t.Fatal("metadata mismatch");
     plain := compilerInfo("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2026\n",release);
     if (text(plain["build_date"]) != "2026-11-14T01:02:03Z" || text(plain["commit_date"]) != "2026-11-13") t.Fatal("plain metadata mismatch");
+
+    // Current format without copyright line (>= v0.10.1), with and without ASCII logo.
+    modern := compilerInfo("   __    __    _____ _____ _____ _____ _  _ \n__/  \\__/     |  _  |  ___|  ___|  _  | \\| |\n\nOcean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built 2027-01-01T16:52:00Z\n",release);
+    if (text(modern["build_date"]) != "2027-01-01T16:52:00Z" || text(modern["commit_date"]) != "2027-01-01") t.Fatal("modern metadata mismatch");
+    modernPlain := compilerInfo("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built 2027-01-01T16:52:00Z\n",release);
+    if (text(modernPlain["build_date"]) != "2027-01-01T16:52:00Z" || text(modernPlain["commit_date"]) != "2027-01-01") t.Fatal("modern plain metadata mismatch");
+
+    // Reject mismatched copyright year, extra trailing lines, and empty build date.
+    if (compilerInfoError("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2026-11-13), built 2026-11-14T01:02:03Z\nCopyright Connor Egan 2025\n", release) != "invalid compiler copyright year") t.Fatal("mismatched copyright year not rejected as expected");
+    if (compilerInfoError("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built 2027-01-01T16:52:00Z\nextra line\n", release) != "compiler version does not match selected tag") t.Fatal("unexpected trailing line not rejected as expected");
+    if (compilerInfoError("Ocean compiler (ocean) 1.2.3\nCommit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (2027-01-01), built \nCopyright Connor Egan 2027\n", release) != "invalid compiler build date") t.Fatal("empty build date not rejected as expected");
 }
 @test
 func TestProfileBlock(t *testing.T) {

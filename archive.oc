@@ -54,14 +54,16 @@ func verifyDigest(path string, digest string) {
     require(starts(sum, digest[7:]), "release asset SHA-256 mismatch");
 }
 func compilerInfo(output string, release Release) map[string]any {
-    lines := split(trim(replace(output, "\r\n", "\n")), "\n"); require(len(lines) >= 3, "invalid compiler version response");
-    offset := len(lines) - 3;
+    lines := split(trim(replace(output, "\r\n", "\n")), "\n"); require(len(lines) >= 2, "invalid compiler version response");
+    hasCopyright := len(lines) >= 3 && starts(lines[len(lines)-1], "Copyright ");
+    offset := len(lines) - (hasCopyright ? 3 : 2);
     require(lines[offset] == "Ocean compiler (ocean) " + release.version, "compiler version does not match selected tag");
     expected := "Commit " + release.commit + " (";
     require(starts(lines[offset+1], expected), "compiler commit does not match selected tag");
     remainder := lines[offset+1][len(expected):]; at := index(remainder, "), built "); require(at == 10, "invalid compiler commit date");
-    date := remainder[:at]; built := remainder[at+9:];
-    require(lines[offset+2] == "Copyright Connor Egan " + date[:4], "invalid compiler copyright year");
+    date := remainder[:at]; built := trim(remainder[at+9:]);
+    require(built != "", "invalid compiler build date");
+    if (hasCopyright) require(lines[offset+2] == "Copyright Connor Egan " + date[:4], "invalid compiler copyright year");
     result := make(map[string]any); result["version"] = release.version; result["commit"] = release.commit;
     result["commit_date"] = date; result["build_date"] = built; return result;
 }

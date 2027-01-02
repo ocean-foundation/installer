@@ -464,9 +464,10 @@ func downloadAttempt(url string, t parsedURL, out io.Writer, limit int, label st
     defer extern.curl_easy_cleanup(easy);
 
     urlBytes := (url + "\0") -> []i8;
+    noProxy := "\0" -> []i8;
     require(
         extern.curl_easy_setopt(easy, curlOptURL, urlBytes.data) == 0 &&
-        extern.curl_easy_setopt(easy, curlOptProxy, "\0".data) == 0 &&
+        extern.curl_easy_setopt(easy, curlOptProxy, noProxy.data) == 0 &&
         curlSetLong(easy, curlOptConnectOnly, 1) &&
         curlSetLong(easy, curlOptNoSignal, 1) &&
         curlSetLong(easy, curlOptVerifyPeer, 1) &&
